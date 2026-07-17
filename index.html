@@ -1,0 +1,696 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1" />
+<title>Casing Tally</title>
+<link rel="icon" href="data:,">
+<style>
+  html, body { margin: 0; padding: 0; background: #14171A; }
+  @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@500;600&display=swap');
+</style>
+
+<script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+</head>
+<body>
+<div id="root"></div>
+
+<script type="text/babel">
+const { useState, useMemo } = React;
+
+const COLORS = {
+  bg: '#14171A',
+  panel: '#1D2124',
+  panelAlt: '#242930',
+  border: '#333A40',
+  border2: '#3D454C',
+  amber: '#D98A2B',
+  amberDim: '#5A3D18',
+  text: '#ECEEEF',
+  muted: '#8B939A',
+  mutedDim: '#5C6469',
+  green: '#5FA776',
+  red: '#B84C3C',
+};
+
+const CUSTOM_ID = 'custom';
+const FIXED_CASING_TYPES = [
+  { id: 'dwcxt', name: '5.5" DWC XT', short: 'DWC XT', deduction: 0.57 },
+  { id: 'sprint', name: 'Sprint TC', short: 'Sprint TC', deduction: 0.55 },
+];
+
+const FONT_IMPORT = "@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@500;600&display=swap');";
+
+let uidCounter = 1;
+const uid = () => `r${uidCounter++}_${Math.random().toString(36).slice(2, 7)}`;
+
+function Icon({ path, size = 15, color = 'currentColor', strokeWidth = 2 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color}
+      strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round">
+      {path}
+    </svg>
+  );
+}
+const IconPlus = (p) => <Icon {...p} path={<><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></>} />;
+const IconTrash = (p) => <Icon {...p} path={<><polyline points="3 6 5 6 21 6" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" /><path d="M10 11v6" /><path d="M14 11v6" /><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" /></>} />;
+const IconDownload = (p) => <Icon {...p} path={<><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></>} />;
+const IconPencil = (p) => <Icon {...p} path={<><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" /></>} />;
+const IconRows = (p) => <Icon {...p} path={<><rect x="3" y="4" width="18" height="4" rx="1" /><rect x="3" y="10" width="18" height="4" rx="1" /><rect x="3" y="16" width="18" height="4" rx="1" /></>} />;
+const IconArrowLeft = (p) => <Icon {...p} path={<><line x1="19" y1="12" x2="5" y2="12" /><polyline points="12 19 5 12 12 5" /></>} />;
+const IconCheck = (p) => <Icon {...p} path={<polyline points="20 6 9 17 4 12" />} />;
+const IconX = (p) => <Icon {...p} path={<><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></>} />;
+const IconRuler = (p) => <Icon {...p} path={<><path d="M21.3 8.7 8.7 21.3a1 1 0 0 1-1.4 0l-4.6-4.6a1 1 0 0 1 0-1.4L15.3 2.7a1 1 0 0 1 1.4 0l4.6 4.6a1 1 0 0 1 0 1.4Z" /><path d="m7.5 10.5 2 2" /><path d="m10.5 7.5 2 2" /><path d="m13.5 4.5 2 2" /><path d="m4.5 13.5 2 2" /></>} />;
+
+function TickRule() {
+  return (
+    <div
+      aria-hidden="true"
+      style={{
+        height: '7px',
+        width: '100%',
+        backgroundImage: `repeating-linear-gradient(90deg, ${COLORS.amber} 0px, ${COLORS.amber} 1px, transparent 1px, transparent 8px)`,
+        backgroundSize: '8px 100%',
+        backgroundPosition: '0 0',
+        opacity: 0.55,
+      }}
+    />
+  );
+}
+
+const isValidDecimalInput = (v) => v === '' || /^\d*\.?\d*$/.test(v);
+
+function CasingTally() {
+  const [stage, setStage] = useState('setup'); // 'setup' | 'tally'
+  const [defaultCasingId, setDefaultCasingId] = useState('dwcxt');
+  const [defaultCustomDeduction, setDefaultCustomDeduction] = useState('');
+  const [setupCustomValue, setSetupCustomValue] = useState('');
+  const [rows, setRows] = useState([]);
+  const [jobName, setJobName] = useState('');
+  const [editingId, setEditingId] = useState(null);
+  const [editingLabel, setEditingLabel] = useState('');
+  const [exportUrl, setExportUrl] = useState(null);
+  const [copyStatus, setCopyStatus] = useState('idle');
+
+  const jointCount = useMemo(() => rows.filter((r) => r.type === 'joint').length, [rows]);
+
+  const casingById = (id) => FIXED_CASING_TYPES.find((c) => c.id === id) || null;
+
+  const getRowDeduction = (row) => {
+    if (row.casingTypeId === CUSTOM_ID) {
+      const v = parseFloat(row.customDeduction);
+      return Number.isNaN(v) ? null : v;
+    }
+    const c = casingById(row.casingTypeId);
+    return c ? c.deduction : null;
+  };
+
+  const getRowCasingLabel = (row, full) => {
+    if (row.casingTypeId === CUSTOM_ID) return 'Custom';
+    const c = casingById(row.casingTypeId);
+    return c ? (full ? c.name : c.short) : '—';
+  };
+
+  const startTally = (casingId, customVal) => {
+    setDefaultCasingId(casingId);
+    const first = { type: 'joint', id: uid(), name: 'Joint 1', casingTypeId: casingId, measured: '' };
+    if (casingId === CUSTOM_ID) {
+      setDefaultCustomDeduction(customVal);
+      first.customDeduction = customVal;
+    }
+    setRows([first]);
+    setStage('tally');
+  };
+
+  const addJoint = () => {
+    setRows((prev) => {
+      const count = prev.filter((r) => r.type === 'joint').length;
+      const newRow = { type: 'joint', id: uid(), name: `Joint ${count + 1}`, casingTypeId: defaultCasingId, measured: '' };
+      if (defaultCasingId === CUSTOM_ID) newRow.customDeduction = defaultCustomDeduction;
+      return [...prev, newRow];
+    });
+  };
+
+  const addBreak = () => {
+    setRows((prev) => [...prev, { type: 'break', id: uid(), label: 'Row Break' }]);
+  };
+
+  const updateRow = (id, patch) => {
+    setRows((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+  };
+
+  const deleteRow = (id) => {
+    setRows((prev) => prev.filter((r) => r.id !== id));
+  };
+
+  const beginRename = (row) => {
+    setEditingId(row.id);
+    setEditingLabel(row.type === 'joint' ? row.name : row.label);
+  };
+
+  const commitRename = () => {
+    if (editingId != null) {
+      const trimmed = editingLabel.trim();
+      const target = rows.find((r) => r.id === editingId);
+      updateRow(editingId, target && target.type === 'joint'
+        ? { name: trimmed || 'Joint' }
+        : { label: trimmed || 'Row Break' });
+    }
+    setEditingId(null);
+    setEditingLabel('');
+  };
+
+  const cancelRename = () => {
+    setEditingId(null);
+    setEditingLabel('');
+  };
+
+  const computeNet = (row) => {
+    const m = parseFloat(row.measured);
+    if (Number.isNaN(m)) return null;
+    const ded = getRowDeduction(row);
+    if (ded == null) return null;
+    return m - ded;
+  };
+
+  const totalNet = useMemo(() => {
+    return rows.reduce((sum, r) => {
+      if (r.type !== 'joint') return sum;
+      const net = computeNet(r);
+      return net == null ? sum : sum + net;
+    }, 0);
+  }, [rows]);
+
+  const measuredJointCount = useMemo(
+    () => rows.filter((r) => r.type === 'joint' && r.measured !== '' && !Number.isNaN(parseFloat(r.measured))).length,
+    [rows]
+  );
+
+  const buildTallyRows = () => {
+    const out = [];
+    out.push(['Casing Joint Tally']);
+    if (jobName.trim()) out.push(['Job / Well:', jobName.trim()]);
+    out.push(['Exported:', new Date().toLocaleString()]);
+    out.push([]);
+    out.push(['Row', 'Casing Type', 'Deduction (in)', 'Measured (in)', 'Net (in)']);
+
+    rows.forEach((r) => {
+      if (r.type === 'break') {
+        out.push([]);
+        out.push([`— ${r.label} —`]);
+        return;
+      }
+      const ded = getRowDeduction(r);
+      const net = computeNet(r);
+      out.push([
+        r.name,
+        getRowCasingLabel(r, true),
+        ded == null ? '' : ded,
+        r.measured === '' ? '' : parseFloat(r.measured),
+        net == null ? '' : Number(net.toFixed(2)),
+      ]);
+    });
+
+    out.push([]);
+    out.push(['', '', '', 'Total Joints:', jointCount]);
+    out.push(['', '', '', 'Total Net (in):', Number(totalNet.toFixed(2))]);
+    out.push(['', '', '', 'Total Net (ft):', Number((totalNet / 12).toFixed(2))]);
+    return out;
+  };
+
+  const copyForSpreadsheet = async () => {
+    const tsv = buildTallyRows().map((row) => row.join('\t')).join('\n');
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(tsv);
+        setCopyStatus('copied');
+      } else {
+        throw new Error('no clipboard api');
+      }
+    } catch (e) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = tsv;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        const ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        setCopyStatus(ok ? 'copied' : 'failed');
+      } catch (e2) {
+        setCopyStatus('failed');
+      }
+    }
+    setTimeout(() => setCopyStatus('idle'), 2500);
+  };
+
+  const exportToExcel = () => {
+    const data = buildTallyRows();
+    const ws = XLSX.utils.aoa_to_sheet(data);
+    ws['!cols'] = [{ wch: 22 }, { wch: 16 }, { wch: 15 }, { wch: 15 }, { wch: 12 }];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Casing Tally');
+    const fname = `casing-tally${jobName.trim() ? '-' + jobName.trim().replace(/\s+/g, '_') : ''}.xlsx`;
+    XLSX.writeFile(wb, fname);
+  };
+
+  const globalStyles = (
+    <style>{`
+      ${FONT_IMPORT}
+      * { box-sizing: border-box; }
+      body { font-family: 'Inter', sans-serif; }
+      input, select, button { font-family: inherit; }
+      input:focus, select:focus { outline: 2px solid ${COLORS.amber}; outline-offset: 1px; }
+      button:focus-visible { outline: 2px solid ${COLORS.amber}; outline-offset: 2px; }
+      ::selection { background: ${COLORS.amberDim}; }
+      @media (prefers-reduced-motion: reduce) {
+        * { transition: none !important; animation: none !important; }
+      }
+    `}</style>
+  );
+
+  const setupCustomValid = setupCustomValue.trim() !== '' && !Number.isNaN(parseFloat(setupCustomValue));
+
+  if (stage === 'setup') {
+    return (
+      <div style={{ minHeight: '100vh', background: COLORS.bg, color: COLORS.text, fontFamily: "'Inter', sans-serif", display: 'flex', flexDirection: 'column' }}>
+        {globalStyles}
+        <TickRule />
+        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '32px 20px' }}>
+          <div style={{ width: '100%', maxWidth: '520px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '6px' }}>
+              <IconRuler size={22} color={COLORS.amber} />
+              <div style={{ fontFamily: "'Space Grotesk', sans-serif", fontSize: '13px', letterSpacing: '3px', color: COLORS.amber, textTransform: 'uppercase' }}>
+                Casing Tally
+              </div>
+            </div>
+            <h1 style={{ fontFamily: "'Space Grotesk', sans-serif", fontSize: '30px', fontWeight: 700, margin: '0 0 6px 0' }}>
+              Select casing type
+            </h1>
+            <p style={{ color: COLORS.muted, fontSize: '14px', margin: '0 0 26px 0', lineHeight: 1.5 }}>
+              Sets the coupling deduction applied to every joint. You can still override the type per row later.
+            </p>
+
+            <div style={{ marginBottom: '22px' }}>
+              <label style={{ fontSize: '11px', letterSpacing: '1.5px', color: COLORS.mutedDim, textTransform: 'uppercase', fontFamily: "'IBM Plex Mono', monospace" }}>
+                Job / Well (optional)
+              </label>
+              <input
+                type="text"
+                value={jobName}
+                onChange={(e) => setJobName(e.target.value)}
+                placeholder="e.g. Rig 14 — Well 22H"
+                style={{
+                  width: '100%', marginTop: '6px', background: COLORS.panel, border: `1px solid ${COLORS.border}`,
+                  borderRadius: '4px', padding: '10px 12px', color: COLORS.text, fontSize: '14px',
+                }}
+              />
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              {FIXED_CASING_TYPES.map((c) => (
+                <button
+                  key={c.id}
+                  onClick={() => startTally(c.id)}
+                  style={{
+                    display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                    background: COLORS.panel, border: `1px solid ${COLORS.border2}`, borderRadius: '6px',
+                    padding: '18px 20px', cursor: 'pointer', textAlign: 'left', color: COLORS.text,
+                    transition: 'border-color .15s, background .15s',
+                  }}
+                  onMouseEnter={(e) => { e.currentTarget.style.borderColor = COLORS.amber; e.currentTarget.style.background = COLORS.panelAlt; }}
+                  onMouseLeave={(e) => { e.currentTarget.style.borderColor = COLORS.border2; e.currentTarget.style.background = COLORS.panel; }}
+                >
+                  <div>
+                    <div style={{ fontFamily: "'Space Grotesk', sans-serif", fontWeight: 600, fontSize: '17px' }}>{c.name}</div>
+                    <div style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: '12px', color: COLORS.muted, marginTop: '4px' }}>
+                      −{c.deduction.toFixed(2)}" per joint
+                    </div>
+                  </div>
+                  <div style={{
+                    width: '34px', height: '34px', borderRadius: '50%', border: `1px solid ${COLORS.border2}`,
+                    display: 'flex', alignItems: 'center', justifyContent: 'center', color: COLORS.amber, fontSize: '18px',
+                  }}>
+                    →
+                  </div>
+                </button>
+              ))}
+
+              {/* Custom deduction card */}
+              <div style={{
+                background: COLORS.panel, border: `1px solid ${COLORS.border2}`, borderRadius: '6px', padding: '18px 20px',
+              }}>
+                <div style={{ fontFamily: "'Space Grotesk', sans-serif", fontWeight: 600, fontSize: '17px' }}>Custom Deduction</div>
+                <div style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: '12px', color: COLORS.muted, marginTop: '4px', marginBottom: '14px' }}>
+                  Enter any deduction, including 0" for an exact measurement
+                </div>
+                <div style={{ display: 'flex', gap: '10px' }}>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={setupCustomValue}
+                    onChange={(e) => { if (isValidDecimalInput(e.target.value)) setSetupCustomValue(e.target.value); }}
+                    placeholder="e.g. 0 or 2"
+                    style={{
+                      flex: 1, background: COLORS.bg, border: `1px solid ${COLORS.border2}`, borderRadius: '4px',
+                      padding: '10px 12px', color: COLORS.text, fontFamily: "'IBM Plex Mono', monospace", fontSize: '14px',
+                    }}
+                  />
+                  <button
+                    onClick={() => setupCustomValid && startTally(CUSTOM_ID, setupCustomValue)}
+                    disabled={!setupCustomValid}
+                    style={{
+                      display: 'flex', alignItems: 'center', gap: '6px', border: 'none', borderRadius: '4px',
+                      padding: '10px 18px', fontWeight: 600, fontSize: '13.5px', whiteSpace: 'nowrap',
+                      background: setupCustomValid ? COLORS.amber : COLORS.panelAlt,
+                      color: setupCustomValid ? '#1A1300' : COLORS.mutedDim,
+                      cursor: setupCustomValid ? 'pointer' : 'not-allowed',
+                    }}
+                  >
+                    Start →
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div style={{ textAlign: 'center', padding: '14px', color: COLORS.mutedDim, fontSize: '11px', fontFamily: "'IBM Plex Mono', monospace", letterSpacing: '1px' }}>
+          COUPLING DEDUCTION APPLIED AUTOMATICALLY PER JOINT
+        </div>
+      </div>
+    );
+  }
+
+  const selectedLabel = defaultCasingId === CUSTOM_ID ? 'Custom' : casingById(defaultCasingId).short;
+  const selectedDedText = defaultCasingId === CUSTOM_ID
+    ? (defaultCustomDeduction !== '' && !Number.isNaN(parseFloat(defaultCustomDeduction))
+        ? `−${parseFloat(defaultCustomDeduction).toFixed(2)}"` : 'set per joint')
+    : `−${casingById(defaultCasingId).deduction.toFixed(2)}"`;
+
+  return (
+    <div style={{ minHeight: '100vh', background: COLORS.bg, color: COLORS.text, fontFamily: "'Inter', sans-serif", paddingBottom: '110px' }}>
+      {globalStyles}
+      <TickRule />
+
+      <div style={{ borderBottom: `1px solid ${COLORS.border}`, background: COLORS.panel }}>
+        <div style={{ maxWidth: '1000px', margin: '0 auto', padding: '16px 20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+            <button
+              onClick={() => setStage('setup')}
+              style={{ background: 'transparent', border: `1px solid ${COLORS.border2}`, borderRadius: '4px', padding: '8px', color: COLORS.muted, cursor: 'pointer', display: 'flex' }}
+              aria-label="Back to casing selection"
+            >
+              <IconArrowLeft size={16} />
+            </button>
+            <div>
+              <div style={{ fontFamily: "'Space Grotesk', sans-serif", fontWeight: 700, fontSize: '18px' }}>
+                {jobName.trim() || 'Casing Tally'}
+              </div>
+              <div style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: '11px', color: COLORS.muted, marginTop: '2px' }}>
+                Default: {selectedLabel} · {selectedDedText}
+              </div>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+            <select
+              value={defaultCasingId}
+              onChange={(e) => setDefaultCasingId(e.target.value)}
+              style={{
+                background: COLORS.panelAlt, border: `1px solid ${COLORS.border2}`, borderRadius: '4px',
+                padding: '9px 10px', color: COLORS.text, fontSize: '13px',
+              }}
+              title="Default casing type for new joints"
+            >
+              {FIXED_CASING_TYPES.map((c) => (
+                <option key={c.id} value={c.id}>{c.name} (−{c.deduction.toFixed(2)}")</option>
+              ))}
+              <option value={CUSTOM_ID}>Custom Deduction</option>
+            </select>
+            {defaultCasingId === CUSTOM_ID && (
+              <input
+                type="text"
+                inputMode="decimal"
+                value={defaultCustomDeduction}
+                onChange={(e) => { if (isValidDecimalInput(e.target.value)) setDefaultCustomDeduction(e.target.value); }}
+                placeholder="Default ded. (in)"
+                style={{
+                  width: '120px', background: COLORS.panelAlt, border: `1px solid ${COLORS.border2}`, borderRadius: '4px',
+                  padding: '9px 10px', color: COLORS.text, fontFamily: "'IBM Plex Mono', monospace", fontSize: '13px',
+                }}
+              />
+            )}
+            <button
+              onClick={copyForSpreadsheet}
+              disabled={jointCount === 0}
+              style={{
+                display: 'flex', alignItems: 'center', gap: '7px',
+                background: copyStatus === 'copied' ? COLORS.green : (jointCount === 0 ? COLORS.panelAlt : COLORS.amber),
+                border: 'none', borderRadius: '4px', padding: '9px 14px',
+                color: jointCount === 0 && copyStatus === 'idle' ? COLORS.mutedDim : (copyStatus === 'copied' ? '#0F1A13' : '#1A1300'),
+                fontWeight: 600, fontSize: '13px', cursor: jointCount === 0 ? 'not-allowed' : 'pointer', whiteSpace: 'nowrap',
+              }}
+            >
+              <IconDownload size={15} />
+              {copyStatus === 'copied' ? 'Copied ✓' : copyStatus === 'failed' ? 'Copy failed' : 'Copy for Excel'}
+            </button>
+            <button
+              onClick={exportToExcel}
+              disabled={jointCount === 0}
+              style={{
+                display: 'flex', alignItems: 'center', gap: '7px', background: jointCount === 0 ? COLORS.panelAlt : 'transparent',
+                border: `1px solid ${COLORS.border2}`, borderRadius: '4px', padding: '9px 12px',
+                color: jointCount === 0 ? COLORS.mutedDim : COLORS.muted,
+                fontWeight: 600, fontSize: '12px', cursor: jointCount === 0 ? 'not-allowed' : 'pointer', whiteSpace: 'nowrap',
+              }}
+            >
+              Download .xlsx
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div style={{ maxWidth: '1000px', margin: '0 auto', padding: '18px 20px 0 20px' }}>
+        <div style={{
+          display: 'grid', gridTemplateColumns: '1.6fr 1.4fr 1fr 0.9fr 34px', gap: '10px',
+          padding: '0 14px', fontFamily: "'IBM Plex Mono', monospace", fontSize: '10px', letterSpacing: '1.5px',
+          color: COLORS.mutedDim, textTransform: 'uppercase',
+        }}>
+          <div>Joint</div>
+          <div>Casing Type</div>
+          <div>Measured (in)</div>
+          <div>Net (in)</div>
+          <div />
+        </div>
+      </div>
+
+      <div style={{ maxWidth: '1000px', margin: '0 auto', padding: '8px 20px 0 20px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+        {rows.length === 0 && (
+          <div style={{ padding: '40px 20px', textAlign: 'center', color: COLORS.mutedDim, fontSize: '13px', border: `1px dashed ${COLORS.border}`, borderRadius: '6px' }}>
+            No joints yet. Add a joint to start the tally.
+          </div>
+        )}
+
+        {rows.map((row) => {
+          if (row.type === 'break') {
+            const isEditing = editingId === row.id;
+            return (
+              <div key={row.id} style={{
+                display: 'flex', alignItems: 'center', gap: '10px', padding: '10px 14px',
+                background: COLORS.amberDim, borderRadius: '4px', borderLeft: `3px solid ${COLORS.amber}`,
+              }}>
+                <IconRows size={14} color={COLORS.amber} />
+                {isEditing ? (
+                  <>
+                    <input
+                      autoFocus
+                      type="text"
+                      value={editingLabel}
+                      onChange={(e) => setEditingLabel(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === 'Enter') commitRename(); if (e.key === 'Escape') cancelRename(); }}
+                      style={{
+                        flex: 1, background: COLORS.bg, border: `1px solid ${COLORS.amber}`, borderRadius: '3px',
+                        padding: '5px 8px', color: COLORS.text, fontSize: '13px',
+                      }}
+                    />
+                    <button onClick={commitRename} style={{ background: 'transparent', border: 'none', color: COLORS.green, cursor: 'pointer', display: 'flex' }} aria-label="Save">
+                      <IconCheck size={16} />
+                    </button>
+                    <button onClick={cancelRename} style={{ background: 'transparent', border: 'none', color: COLORS.muted, cursor: 'pointer', display: 'flex' }} aria-label="Cancel">
+                      <IconX size={16} />
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <div style={{ flex: 1, fontFamily: "'Space Grotesk', sans-serif", fontWeight: 600, fontSize: '13px', letterSpacing: '1px', textTransform: 'uppercase' }}>
+                      {row.label}
+                    </div>
+                    <button onClick={() => beginRename(row)} style={{ background: 'transparent', border: 'none', color: COLORS.muted, cursor: 'pointer', display: 'flex' }} aria-label="Rename row break">
+                      <IconPencil size={13} />
+                    </button>
+                    <button onClick={() => deleteRow(row.id)} style={{ background: 'transparent', border: 'none', color: COLORS.muted, cursor: 'pointer', display: 'flex' }} aria-label="Delete row break">
+                      <IconTrash size={14} />
+                    </button>
+                  </>
+                )}
+              </div>
+            );
+          }
+
+          const net = computeNet(row);
+          const isEditing = editingId === row.id;
+          const isCustom = row.casingTypeId === CUSTOM_ID;
+
+          return (
+            <div key={row.id} style={{
+              display: 'grid', gridTemplateColumns: '1.6fr 1.4fr 1fr 0.9fr 34px', gap: '10px', alignItems: 'center',
+              background: COLORS.panel, border: `1px solid ${COLORS.border}`, borderRadius: '5px', padding: '10px 14px',
+            }}>
+              {isEditing ? (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <input
+                    autoFocus
+                    type="text"
+                    value={editingLabel}
+                    onChange={(e) => setEditingLabel(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === 'Enter') commitRename(); if (e.key === 'Escape') cancelRename(); }}
+                    style={{
+                      flex: 1, background: COLORS.bg, border: `1px solid ${COLORS.amber}`, borderRadius: '3px',
+                      padding: '6px 8px', color: COLORS.text, fontSize: '13px', minWidth: 0,
+                    }}
+                  />
+                  <button onClick={commitRename} style={{ background: 'transparent', border: 'none', color: COLORS.green, cursor: 'pointer', display: 'flex' }} aria-label="Save name">
+                    <IconCheck size={15} />
+                  </button>
+                </div>
+              ) : (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
+                  <span style={{ fontFamily: "'Space Grotesk', sans-serif", fontWeight: 600, fontSize: '14px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {row.name}
+                  </span>
+                  <button onClick={() => beginRename(row)} style={{ background: 'transparent', border: 'none', color: COLORS.mutedDim, cursor: 'pointer', display: 'flex', flexShrink: 0 }} aria-label="Rename joint">
+                    <IconPencil size={12} />
+                  </button>
+                </div>
+              )}
+
+              <div style={{ display: 'flex', flexDirection: isCustom ? 'column' : 'row', gap: '5px' }}>
+                <select
+                  value={row.casingTypeId}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    updateRow(row.id, v === CUSTOM_ID ? { casingTypeId: v, customDeduction: row.customDeduction ?? '' } : { casingTypeId: v });
+                  }}
+                  style={{
+                    background: COLORS.panelAlt, border: `1px solid ${COLORS.border2}`, borderRadius: '4px',
+                    padding: '7px 8px', color: COLORS.text, fontSize: '12.5px', width: '100%',
+                  }}
+                >
+                  {FIXED_CASING_TYPES.map((ct) => (
+                    <option key={ct.id} value={ct.id}>{ct.short} (−{ct.deduction.toFixed(2)}")</option>
+                  ))}
+                  <option value={CUSTOM_ID}>Custom</option>
+                </select>
+                {isCustom && (
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    placeholder="Ded. in, e.g. 0"
+                    value={row.customDeduction ?? ''}
+                    onChange={(e) => { if (isValidDecimalInput(e.target.value)) updateRow(row.id, { customDeduction: e.target.value }); }}
+                    style={{
+                      background: COLORS.bg, border: `1px solid ${COLORS.amber}`, borderRadius: '4px',
+                      padding: '6px 8px', color: COLORS.text, fontFamily: "'IBM Plex Mono', monospace",
+                      fontSize: '12.5px', width: '100%',
+                    }}
+                  />
+                )}
+              </div>
+
+              <input
+                type="text"
+                inputMode="decimal"
+                placeholder="0.00"
+                value={row.measured}
+                onChange={(e) => { if (isValidDecimalInput(e.target.value)) updateRow(row.id, { measured: e.target.value }); }}
+                style={{
+                  background: COLORS.bg, border: `1px solid ${COLORS.border2}`, borderRadius: '4px',
+                  padding: '7px 10px', color: COLORS.text, fontFamily: "'IBM Plex Mono', monospace",
+                  fontSize: '14px', width: '100%',
+                }}
+              />
+
+              <div style={{
+                fontFamily: "'IBM Plex Mono', monospace", fontWeight: 600, fontSize: '14px',
+                color: net == null ? COLORS.mutedDim : COLORS.green,
+              }}>
+                {net == null ? '—' : net.toFixed(2)}
+              </div>
+
+              <button onClick={() => deleteRow(row.id)} style={{ background: 'transparent', border: 'none', color: COLORS.muted, opacity: 0.6, cursor: 'pointer', display: 'flex', justifySelf: 'end' }} aria-label="Delete joint">
+                <IconTrash size={15} />
+              </button>
+            </div>
+          );
+        })}
+      </div>
+
+      <div style={{ maxWidth: '1000px', margin: '0 auto', padding: '16px 20px 0 20px', display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+        <button
+          onClick={addJoint}
+          style={{
+            display: 'flex', alignItems: 'center', gap: '7px', background: COLORS.amber, border: 'none',
+            borderRadius: '4px', padding: '10px 16px', color: '#1A1300', fontWeight: 600, fontSize: '13.5px', cursor: 'pointer',
+          }}
+        >
+          <IconPlus size={16} /> Add Joint
+        </button>
+        <button
+          onClick={addBreak}
+          style={{
+            display: 'flex', alignItems: 'center', gap: '7px', background: 'transparent', border: `1px solid ${COLORS.border2}`,
+            borderRadius: '4px', padding: '10px 16px', color: COLORS.text, fontWeight: 600, fontSize: '13.5px', cursor: 'pointer',
+          }}
+        >
+          <IconRows size={15} /> Add Row Break
+        </button>
+      </div>
+
+      <div style={{ position: 'fixed', bottom: 0, left: 0, right: 0, background: COLORS.panel, borderTop: `2px solid ${COLORS.amber}` }}>
+        <TickRule />
+        <div style={{ maxWidth: '1000px', margin: '0 auto', padding: '14px 20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '14px' }}>
+          <div style={{ display: 'flex', gap: '26px' }}>
+            <div>
+              <div style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: '10px', letterSpacing: '2px', color: COLORS.mutedDim, textTransform: 'uppercase' }}>Joints</div>
+              <div style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: '20px', fontWeight: 600 }}>{jointCount}</div>
+            </div>
+            <div>
+              <div style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: '10px', letterSpacing: '2px', color: COLORS.mutedDim, textTransform: 'uppercase' }}>Measured</div>
+              <div style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: '20px', fontWeight: 600, color: measuredJointCount < jointCount ? COLORS.amber : COLORS.green }}>
+                {measuredJointCount}/{jointCount}
+              </div>
+            </div>
+          </div>
+
+          <div style={{ background: COLORS.bg, border: `1px solid ${COLORS.amber}`, borderRadius: '4px', padding: '8px 22px', textAlign: 'right', boxShadow: `0 0 18px -4px ${COLORS.amber}55` }}>
+            <div style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: '10px', letterSpacing: '2px', color: COLORS.amber, textTransform: 'uppercase' }}>Total Net Footage</div>
+            <div style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: '28px', fontWeight: 600, lineHeight: 1.1 }}>
+              {totalNet.toFixed(2)}<span style={{ fontSize: '14px', color: COLORS.muted }}> in</span>
+            </div>
+            <div style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: '12px', color: COLORS.muted }}>{(totalNet / 12).toFixed(2)} ft</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<CasingTally />);
+</script>
+</body>
+</html>
